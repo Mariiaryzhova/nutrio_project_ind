@@ -10,7 +10,7 @@ def import_data(apps, schema_editor):
     details = apps.get_model("studio", "FoodDetail").objects.using(alias)
     logs = apps.get_model("studio", "Log").objects.using(alias)
     keys = ("kcal", "protein", "fat", "carbs")
-    for row in json.loads((Path(__file__).resolve().parents[1] / "catalog_2018.json").read_text()):
+    for row in json.loads((Path(__file__).resolve().parents[1] / "catalog_2018.json").read_text(encoding="utf-8")):
         food, _ = foods.get_or_create(
             source=row["source"], owner=None, defaults={k: row[k] for k in ("name", *keys)}
         )

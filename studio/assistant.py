@@ -117,7 +117,7 @@ def notice(req):
     path = settings.BASE_DIR / "prompts" / "agent_triggers.md"
     if path.is_file():
         try:
-            overrides = json.loads(path.read_text().split("```json")[1].split("```")[0])
+            overrides = json.loads(path.read_text(encoding="utf-8").split("```json")[1].split("```")[0])
             if not isinstance(overrides, dict):
                 overrides = {}
         except (IndexError, ValueError):
