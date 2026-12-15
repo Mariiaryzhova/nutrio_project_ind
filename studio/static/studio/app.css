@@ -1726,3 +1726,74 @@ body[data-page="analytics"] .workspace {
     border-top: 0;
   }
 }
+/* Быстрое добавление продукта */
+@media (min-width: 821px) {
+  .actions-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+button.action-tile {
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.action-tile:nth-child(4) {
+  background: var(--forest);
+}
+.quick-results {
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.quick-item {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.quick-item:hover,
+.quick-item:focus-visible {
+  border-color: var(--green);
+  background: var(--sage);
+}
+.quick-item small,
+.quick-picked small {
+  display: block;
+}
+.quick-picked {
+  background: var(--sage);
+  border-radius: 12px;
+  padding: 12px;
+}
+.quick-kbju {
+  font-weight: 600;
+  margin: 0;
+}
+.plan-fact {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.plan-fact p {
+  margin: 0;
+  background: var(--sage);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.plan-fact small {
+  display: block;
+  color: var(--muted);
+}
+.plan-fact .over {
+  color: var(--copper);
+}
+.quick-results > * + * {
+  margin-top: 6px;
+}

@@ -32,6 +32,7 @@ import {
   opts,
   track,
 } from "./ui.js";
+import { sourceName } from "./quickadd.js";
 import { portionForm } from "./journal.js";
 
 function catalogMarkup() {
@@ -70,7 +71,7 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
       r.foods
         .map(
           (f, i) =>
-            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">USDA SR Legacy</a>`}</small></div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
+            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">${e(sourceName(f.source))}</a>`}</small></div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
         )
         .join("") ||
       '<p class="empty">Продукт не найден. Можно добавить данные с упаковки.</p>';

@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.core.paginator import Paginator
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Case, Exists, IntegerField, OuterRef, Q, Value, When
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -21,7 +21,7 @@ from studio.services.common import (
     profile,
     title,
 )
-from studio.services.targets import KEYS
+from studio.services.targets import KEYS, estimate
 
 CATEGORIES = (
     "Мясо и птица",
@@ -36,12 +36,53 @@ CATEGORIES = (
     "Хлеб и выпечка",
     "Напитки",
     "Десерты",
+    "Готовые блюда",
+    "Фастфуд и снеки",
     "Другие продукты",
 )
 
 
 def normalized(s):
     return s.casefold().replace("ё", "е")
+
+
+def stem(word):
+    """Отрезает окончание, чтобы «гречку», «гречка» и «гречкой» находили одно и то же."""
+    if len(word) >= 6:
+        return word[:-2]
+    if len(word) == 5:
+        return word[:-1]
+    return word
+
+
+def word_start(text_field, part):
+    """Часть слова должна стоять в начале какого-нибудь слова: «кола» не найдёт «шоколад»."""
+    cond = Q(**{f"{text_field}__startswith": part})
+    for sep in (" ", "(", "-", "«", '"'):
+        cond |= Q(**{f"{text_field}__contains": sep + part})
+    return cond
+
+
+def search(foods, q):
+    if not q:
+        return foods, False
+    # Короткие слова вроде «с», «и», «в» не помогают искать.
+    words = [w for w in q.replace(",", " ").split() if len(w) > 1][:6] or [q]
+    cond = Q()
+    for w in words:
+        cond &= word_start("detail__search_text", stem(w))
+    matched = foods.filter(cond)
+    if not matched.exists():
+        # Запасной вариант: совпадение в любом месте названия.
+        matched = foods.filter(Q(detail__search_text__contains=q) | Q(name__icontains=q))
+    foods = matched.annotate(
+        rank=Case(
+            When(detail__search_text__startswith=stem(words[0]), then=Value(0)),
+            default=Value(1),
+            output_field=IntegerField(),
+        )
+    )
+    return foods, True
 
 
 def portion(values, factor):
@@ -78,8 +119,7 @@ def catalog(req):
         if req.GET.get("id"):
             return food_dict(get_object_or_404(foods, pk=valid_id(req.GET["id"])))
         q = normalized(req.GET.get("q", "").strip())[:120]
-        if q:
-            foods = foods.filter(Q(detail__search_text__contains=q) | Q(name__icontains=q))
+        foods, ranked = search(foods, q)
         if category := req.GET.get("category"):
             foods = foods.filter(detail__category=category)
         if req.GET.get("filter") == "favorites":
@@ -91,7 +131,8 @@ def catalog(req):
                 for row in log.ingredients
             }
             foods = foods.filter(pk__in=[i for i in recent if i])
-        page = Paginator(foods.order_by("-fav", "name", "pk"), 18).get_page(req.GET.get("page"))
+        order = ("-fav", "rank", "name", "pk") if ranked else ("-fav", "name", "pk")
+        page = Paginator(foods.order_by(*order), 18).get_page(req.GET.get("page"))
         return {
             "foods": [food_dict(f) for f in page],
             "categories": CATEGORIES,
@@ -266,9 +307,19 @@ def day_data(user, day):
         "logs": today,
         "totals": sum_rows([r["totals"] for r in today]),
         "week": week,
-        "targets": profile(user).targets,
+        **targets_for(profile(user)),
         "meals": meal_options(profile(user).answers, recorded_meals),
     }
+
+
+def targets_for(p):
+    """Норма для дневника. Если своя норма не сохранена, показываем оценку по анкете."""
+    if p.targets:
+        return {"targets": p.targets, "targetsSource": "profile"}
+    guess = estimate(p.answers)
+    if guess:
+        return {"targets": guess, "targetsSource": "estimate"}
+    return {"targets": {}, "targetsSource": "none"}
 
 
 @endpoint("GET", "POST")
@@ -307,16 +358,25 @@ def diary(req):
                 )
             else:
                 rows, totals = composition(req.user, d)
-                weight = (
-                    number(d["weight"], 0.01, 100000, "Вес блюда")
-                    if d.get("weight") not in (None, "")
-                    else None
-                )
-                portions = number(d.get("portions", 1), 1, 200, "Порции", integer=True)
+                method = choice(d.get("method", "manual"), ("manual", "photo", "product"))
+                if method == "product":
+                    # Быстрое добавление одного продукта: только вес в граммах, без порций.
+                    if len(rows) != 1 or not rows[0]["foodId"]:
+                        raise Problem("Выберите один продукт из каталога.")
+                    weight = number(rows[0]["grams"], 1, 5000, "Вес продукта")
+                    name, portions = rows[0]["name"], 1
+                else:
+                    weight = (
+                        number(d["weight"], 0.01, 100000, "Вес блюда")
+                        if d.get("weight") not in (None, "")
+                        else None
+                    )
+                    name = title(d.get("name"))
+                    portions = number(d.get("portions", 1), 1, 200, "Порции", integer=True)
                 log = Log(
                     user=req.user,
-                    name=title(d.get("name")),
-                    method=choice(d.get("method", "manual"), ("manual", "photo")),
+                    name=name,
+                    method=method,
                     ingredients=rows,
                     totals=portion(totals, 1 / portions),
                     weight=weight / portions if weight else None,
