@@ -12,6 +12,7 @@ import {
   errors,
   fmt,
   keys,
+  labels,
   nutrients,
   toast,
   track,
@@ -45,6 +46,69 @@ export function gramsProblem(value) {
   return "";
 }
 
+// У готовых блюд из справочника КБЖУ средние: у конкретного блюда может быть иначе.
+export function averageNote(food) {
+  return food && !food.private && food.category === "Готовые блюда"
+    ? "Средние значения по справочнику, у вашего блюда КБЖУ может немного отличаться."
+    : "";
+}
+
+// Поля «Свой продукт»: название и КБЖУ на 100 г с упаковки.
+export function ownFields(name = "") {
+  return `${field("ownName", "Название", name, "text", 'maxlength="120" placeholder="Например, паста альфредо из магазина"')}
+    <small class="muted">Значения на 100 г, как на упаковке.</small>
+    <div class="form-grid">${keys.map((k, i) => field("own-" + k, labels[i] + (i ? ", г" : ", ккал"), "", "number", `min="0" max="${i ? 100 : 1000}" step="any" inputmode="decimal"`)).join("")}</div>`;
+}
+
+// Проверяет поля «Свой продукт» и сохраняет продукт в «Мои продукты». Возвращает продукт.
+export async function saveOwn(box, requestId) {
+  const name = $("[name=ownName]", box).value.trim();
+  if (!name) throw Error("Введите название продукта.");
+  const values = {};
+  for (const [i, k] of keys.entries()) {
+    const raw = $("[name=own-" + k + "]", box).value;
+    const v = Number(raw);
+    if (raw === "" || !Number.isFinite(v) || v < 0 || v > (i ? 100 : 1000))
+      throw Error(`Проверьте поле «${labels[i]}»: нужно число на 100 г.`);
+    values[k] = v;
+  }
+  return api("/api/foods", { name, ...values, category: "Другие продукты", requestId });
+}
+
+// Маленькое окно «сколько граммов» для калькулятора: вес, КБЖУ сразу, «Добавить в блюдо».
+export function gramsPrompt(food, onAdd, { start = "", button = "Добавить в блюдо" } = {}) {
+  const note = averageNote(food);
+  const m = modal(
+    "Сколько граммов?",
+    `<form class="stack" autocomplete="off"><div><strong>${e(food.name)}</strong><small class="muted">${e(food.category)} · ${fmt(food.per100.kcal, 0)} ккал / 100 г${food.private ? " · мой продукт" : " · источник: " + e(sourceName(food.source))}</small></div>
+      ${note ? `<small class="muted">${e(note)}</small>` : ""}
+      ${field("grams", "Вес в блюде, г", start, "number", 'inputmode="decimal" min="1" max="' + MAX_GRAMS + '" step="any" placeholder="например, 150"')}
+      <p class="quick-kbju" aria-live="polite"></p>${errors}
+      <div class="actions"><button type="submit" class="btn primary">${e(button)}</button></div></form>`,
+  );
+  const form = $("form", m),
+    grams = $("[name=grams]", m),
+    kbju = $(".quick-kbju", m),
+    err = $(".error", m);
+  grams.oninput = () => {
+    const problem = gramsProblem(grams.value);
+    kbju.textContent = problem && grams.value === "" ? "" : problem || "≈ " + nutrients(totalsFor(food.per100, Number(grams.value)));
+  };
+  grams.oninput();
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const problem = gramsProblem(grams.value);
+    if (problem) {
+      err.textContent = problem;
+      return grams.focus();
+    }
+    closeModal();
+    onAdd(food, Number(grams.value));
+  };
+  grams.focus();
+  return m;
+}
+
 export function quickAdd({ day = today, meal = "lunch", mealLabel, allergens = [], onSaved }) {
   const choices = { ...meals };
   if (mealLabel && !choices[meal]) choices[meal] = mealLabel;
@@ -55,6 +119,13 @@ export function quickAdd({ day = today, meal = "lunch", mealLabel, allergens = [
     `<form class="stack" id="quick-form" autocomplete="off">
       <label>Продукт или блюдо<input type="search" name="q" placeholder="Например: борщ, гречка, кола" maxlength="120" aria-controls="quick-results"></label>
       <div id="quick-results" class="stack quick-results" aria-live="polite"></div>
+      <button type="button" class="textbtn" id="quick-own-open">Нет в списке? Добавить свой продукт</button>
+      <div id="quick-own" class="stack card" hidden>
+        <strong>Свой продукт</strong>
+        ${ownFields()}
+        <div class="actions"><button type="button" class="btn soft" id="quick-own-save">Сохранить и выбрать</button><button type="button" class="textbtn" id="quick-own-cancel">Отмена</button></div>
+        <p class="warn" id="quick-own-error" role="alert"></p>
+      </div>
       <div id="quick-picked" class="stack quick-picked" hidden>
         <div class="between"><div><strong id="quick-name"></strong><small id="quick-meta" class="muted"></small></div><button type="button" class="textbtn" id="quick-change">Другой продукт</button></div>
         <p id="quick-allergen" class="warn" hidden></p>
@@ -127,7 +198,11 @@ export function quickAdd({ day = today, meal = "lunch", mealLabel, allergens = [
     results.hidden = true;
     pickedBox.hidden = false;
     $("#quick-name", m).textContent = food.name;
-    $("#quick-meta", m).textContent = `${food.category} · ${fmt(food.per100.kcal, 0)} ккал / 100 г · источник: ${sourceName(food.source)}`;
+    $("#quick-meta", m).textContent =
+      `${food.category} · ${fmt(food.per100.kcal, 0)} ккал / 100 г · ${food.private ? "мой продукт" : "источник: " + sourceName(food.source)}` +
+      (averageNote(food) ? ". " + averageNote(food) : "");
+    ownBox.hidden = true;
+    ownOpen.hidden = true;
     const warn = (food.allergens || []).filter((a) => risky.has(a.toLowerCase().replace("ё", "е")));
     const note = $("#quick-allergen", m);
     note.hidden = !warn.length;
@@ -142,11 +217,44 @@ export function quickAdd({ day = today, meal = "lunch", mealLabel, allergens = [
     picked = null;
     pickedBox.hidden = true;
     results.hidden = false;
+    ownOpen.hidden = false;
     q.value = "";
     grams.value = "";
     q.focus();
     load();
   }
+
+  const ownBox = $("#quick-own", m),
+    ownOpen = $("#quick-own-open", m),
+    ownErr = $("#quick-own-error", m);
+  let ownRequest = id();
+  ownOpen.onclick = () => {
+    ownBox.hidden = false;
+    ownOpen.hidden = true;
+    $("[name=ownName]", ownBox).value = q.value.trim();
+    $("[name=ownName]", ownBox).focus();
+  };
+  $("#quick-own-cancel", m).onclick = () => {
+    ownBox.hidden = true;
+    ownOpen.hidden = false;
+    ownErr.textContent = "";
+  };
+  $("#quick-own-save", m).onclick = async (ev) => {
+    const b = ev.currentTarget;
+    ownErr.textContent = "";
+    b.disabled = true;
+    try {
+      const food = await saveOwn(ownBox, ownRequest);
+      ownRequest = id();
+      $$("input", ownBox).forEach((el) => (el.value = ""));
+      toast("Продукт сохранён: " + food.name);
+      pick(food);
+    } catch (ex) {
+      ownErr.textContent = ex.message;
+    } finally {
+      b.disabled = false;
+    }
+  };
 
   q.oninput = () => {
     clearTimeout(timer);
@@ -160,6 +268,8 @@ export function quickAdd({ day = today, meal = "lunch", mealLabel, allergens = [
     ev.preventDefault();
     if (busy) return;
     err.textContent = "";
+    // Enter в полях «Свой продукт» сохраняет продукт, а не запись.
+    if (!ownBox.hidden && ownBox.contains(document.activeElement)) return $("#quick-own-save", m).click();
     if (!picked) {
       // Enter в строке поиска выбирает первый найденный продукт.
       if (found.length && q.value.trim()) return pick(found[0]);

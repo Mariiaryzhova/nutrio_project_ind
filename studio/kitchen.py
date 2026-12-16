@@ -93,6 +93,12 @@ def sum_rows(rows):
     return {k: round(sum(row[k] for row in rows), 8) for k in KEYS}
 
 
+def rows_weight(rows):
+    """Сумма весов ингредиентов: так считаем вес блюда, если готовое блюдо не взвешивали."""
+    total = sum(float(row.get("grams") or 0) for row in rows)
+    return total if total > 0 else None
+
+
 def food_dict(f):
     meta = getattr(f, "detail", None)
     return {
@@ -228,6 +234,7 @@ def recipe_dict(r):
         "totals": r.totals,
         "portions": r.portions,
         "cookedWeight": r.cooked_weight,
+        "dishWeight": r.cooked_weight or rows_weight(r.ingredients),
         "favorite": r.favorite,
         "revision": r.revision,
         "created": r.created.date().isoformat(),
@@ -348,13 +355,15 @@ def diary(req):
                 recipe = get_object_or_404(Recipe, user=req.user, pk=valid_id(d["recipeId"]))
                 if d.get("recipeRevision") is not None and recipe.revision != d["recipeRevision"]:
                     raise Problem("Рецепт изменился. Откройте актуальную версию блюда.", 409)
+                # Если готовое блюдо не взвешивали, его вес — сумма ингредиентов.
+                dish_weight = recipe.cooked_weight or rows_weight(recipe.ingredients)
                 log = Log(
                     user=req.user,
                     name=recipe.name,
                     method="recipe",
                     ingredients=recipe.ingredients,
                     totals=portion(recipe.totals, 1 / recipe.portions),
-                    weight=recipe.cooked_weight / recipe.portions if recipe.cooked_weight else None,
+                    weight=dish_weight / recipe.portions if dish_weight else None,
                 )
             else:
                 rows, totals = composition(req.user, d)
@@ -369,7 +378,7 @@ def diary(req):
                     weight = (
                         number(d["weight"], 0.01, 100000, "Вес блюда")
                         if d.get("weight") not in (None, "")
-                        else None
+                        else rows_weight(rows)
                     )
                     name = title(d.get("name"))
                     portions = number(d.get("portions", 1), 1, 200, "Порции", integer=True)

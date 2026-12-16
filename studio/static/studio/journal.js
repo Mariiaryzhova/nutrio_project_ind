@@ -33,14 +33,18 @@ import {
 } from "./ui.js";
 import { quickAdd } from "./quickadd.js";
 
+// Окно записи блюда в дневник. Если вес блюда известен, спрашиваем один раз:
+// сколько граммов человек съел. Порции не спрашиваем, чтобы не вводить их дважды.
+// weight — вес одной единицы записи в граммах (обычно всё блюдо целиком),
+// reference — КБЖУ этой единицы, чтобы сразу показать, сколько выйдет.
 export function portionForm(
-  { name, weight, amount = 1, day = today, meal = "lunch", mealLabel, method = "add", preferGrams = false },
+  { name, weight, amount = 1, day = today, meal = "lunch", mealLabel, method = "add", reference = null, unitLabel = "Всё блюдо" },
   save,
 ) {
   const choices = { ...meals };
   if (mealLabel && !choices[meal]) choices[meal] = mealLabel;
   const selected = choices[meal] ? meal : Object.keys(choices)[0];
-  const inGrams = Boolean(preferGrams && weight);
+  const byGrams = Number(weight) > 0;
   const m = modal(
     method === "copy"
       ? "Копировать запись"
@@ -48,39 +52,26 @@ export function portionForm(
         ? "Изменить запись"
         : "Добавить в дневник",
     `<form class="stack"><h3>${e(name)}</h3>${
-      weight
-        ? select(
-            "unit",
-            "Единицы",
-            [
-              [1, "Порции"],
-              [2, "Граммы"],
-            ],
-            inGrams ? 2 : 1,
-          )
-        : ""
-    }${field("amount", inGrams ? "Вес порции, г" : "Количество порций", inGrams ? Number((amount * weight).toFixed(5)) : amount, "number", inGrams ? 'required min="0.001" max="1000000" step="any"' : 'required min="0.001" max="10000" step="any"')}<small class="muted">${weight ? "Одна порция — " + fmt(weight) + " г." : "Вес готового блюда не указан. Запись по доле порции."}</small>${field("day", "Дата", day, "date", "required")}${select("meal", "Приём пищи", Object.entries(choices), selected)}${errors}${submit("Сохранить запись")}</form>`,
+      byGrams
+        ? field("grams", "Сколько вы съели, г", Number((amount * weight).toFixed(1)), "number", 'required min="0.1" max="100000" step="any" inputmode="decimal"') +
+          `<small class="muted">${method === "add" ? `${e(unitLabel)} — ${fmt(weight)} г. Если съели часть, впишите свой вес.` : `Сейчас записано ${fmt(amount * weight)} г. Впишите, сколько вы съели на самом деле.`}</small>`
+        : field("amount", "Сколько порций вы съели", amount, "number", 'required min="0.001" max="10000" step="any" inputmode="decimal"') +
+          '<small class="muted">Вес блюда не указан, поэтому запись по порциям: 1 — одна порция, 0.5 — половина.</small>'
+    }<p class="quick-kbju" id="portion-kbju" aria-live="polite"></p>${field("day", "Дата", day, "date", "required")}${select("meal", "Приём пищи", Object.entries(choices), selected)}${errors}${submit("Сохранить запись")}</form>`,
   );
-  const unit = $("[name=unit]", m);
-  if (unit)
-    unit.onchange = () => {
-      const a = $("[name=amount]", m);
-      a.value = Number(
-        (Number(a.value) * (unit.value === "2" ? weight : 1 / weight)).toFixed(
-          5,
-        ),
-      );
-      a.previousSibling.textContent =
-        unit.value === "2" ? "Вес порции, г" : "Количество порций";
-      a.max = unit.value === "2" ? 1000000 : 10000;
-    };
+  const input = $(byGrams ? "[name=grams]" : "[name=amount]", m);
+  const share = () => Number(input.value) / (byGrams ? weight : 1);
+  const preview = () => {
+    const box = $("#portion-kbju", m);
+    if (!reference || !(share() > 0)) return (box.textContent = "");
+    box.textContent = "≈ " + nutrients(Object.fromEntries(keys.map((k) => [k, (reference[k] || 0) * share()])));
+  };
+  input.oninput = preview;
+  preview();
   const requestId = id();
   formSubmit($("form", m), async (d) => {
-    const result = await save({
-      ...d,
-      amount: Number(d.amount) / (d.unit === "2" ? weight : 1),
-      requestId,
-    });
+    delete d.grams;
+    const result = await save({ ...d, amount: share(), requestId });
     closeModal();
     toast(
       result?.warnings?.length
@@ -206,7 +197,9 @@ export async function journal() {
             track("food_log_started");
             portionForm({
               name: recipe.name, day, meal,
-              weight: recipe.cookedWeight ? recipe.cookedWeight / recipe.portions : null,
+              weight: recipe.dishWeight ? recipe.dishWeight / recipe.portions : null,
+              reference: Object.fromEntries(keys.map(k => [k, recipe.totals[k] / recipe.portions])),
+              unitLabel: recipe.portions > 1 ? "Одна порция по рецепту" : "Всё блюдо",
             }, async form => {
               const result = await api("/api/diary", { ...form, recipeId: recipe.id, recipeRevision: recipe.revision });
               await journal();
@@ -264,7 +257,7 @@ export async function journal() {
         (b.onclick = () => {
           const l = find(b.dataset[act]);
           portionForm(
-            { ...l, mealLabel: d.meals[l.meal], method: act, preferGrams: l.method === "product", day: act === "copy" ? today : l.day },
+            { ...l, mealLabel: d.meals[l.meal], method: act, day: act === "copy" ? today : l.day },
             async (form) => {
               const result = await api("/api/diary", {
                 ...form,
