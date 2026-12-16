@@ -56,6 +56,23 @@ class QuickAddTests(TestCase):
         self.assertEqual(self.find("   "), self.find(""))
         self.assertEqual(self.find("абвгдежзик"), [])
 
+    def test_branded_ready_food_has_chain_name_and_official_source(self):
+        rows = json.loads((Path(__file__).resolve().parents[1] / "catalog_brands_2026.json").read_text("utf-8"))
+        self.assertGreaterEqual(len(rows), 10)
+        for row in rows:
+            food = Food.objects.get(owner=None, name=row["name"])
+            self.assertIn(row["brand"], food.name)
+            self.assertTrue(food.source.startswith("https://dodopizza.ru/"), row["name"])
+            self.assertTrue(hasattr(food, "detail"), row["name"])
+
+    def test_branded_food_found_by_dish_and_by_chain(self):
+        self.assertIn("Пицца Пепперони, Додо Пицца", self.find("пепперони"))
+        self.assertIn("Паста Карбонара, Додо Пицца", self.find("карбонара"))
+        self.assertIn("Додстер, Додо Пицца", self.find("додо"))
+        food = Food.objects.get(owner=None, name="Пицца Пепперони, Додо Пицца")
+        response = self.add(food, 150)
+        self.assertEqual(response.status_code, 200, response.content)
+
     # Быстрое добавление
     def test_quick_add_one_product_counts_kbju_by_grams(self):
         borsch = Food.objects.get(name="Борщ")
