@@ -13,7 +13,7 @@ from nutrition.models import Favorite, Food
 from studio.meals import MEAL_LABELS
 from studio.models import Conversation, Notice, Profile
 from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
-from studio.services.targets import estimate, manual
+from studio.services.targets import estimate, manual, plan
 
 User = get_user_model()
 GOALS = ("healthy", "lose", "gain")
@@ -135,6 +135,7 @@ def profile_data(p):
         "answers": {k: v for k, v in p.answers.items() if k not in ("cycleEnabled", "cycleStart", "cycleLength")},
         "targets": p.targets,
         "estimate": estimate(p.answers) if p.step >= 5 else {},
+        "plan": plan(p.answers) if p.step >= 5 else {},
         "step": p.step,
         "complete": p.complete,
         "preferences": {**DEFAULT_PREFS, **p.preferences},
@@ -163,7 +164,7 @@ def personal(req):
                 p.answers.update(validate_step(step, d, p.answers))
                 p.step = max(p.step, step + 1)
             else:
-                p.targets = manual(d.get("targets")) if d.get("manual") else estimate(p.answers)
+                p.targets = manual(d.get("targets")) if d.get("manual") else plan(p.answers)
                 if p.answers.get("goal") != "healthy" and not (
                     d.get("manual") or d.get("useMaintenance") is True
                 ):
@@ -189,7 +190,10 @@ def personal(req):
                 answers.update(validate_step(step, d, answers))
             p.answers = answers
             if d.get("targetMode") == "estimate":
-                p.targets = estimate(answers)
+                # Пересчёт плана по новым данным анкеты, в том числе по новой цели.
+                p.targets = plan(answers)
+                if not p.targets:
+                    raise Problem("Для указанных параметров нет общей оценки. Задайте цели вручную.")
                 if p.targets:
                     event(req.user, "nutrition_target_calculated")
             elif d.get("targetMode") == "manual":

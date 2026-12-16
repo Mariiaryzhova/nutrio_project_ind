@@ -21,7 +21,7 @@ from studio.services.common import (
     profile,
     title,
 )
-from studio.services.targets import KEYS, estimate
+from studio.services.targets import KEYS, plan
 
 CATEGORIES = (
     "Мясо и птица",
@@ -323,7 +323,7 @@ def targets_for(p):
     """Норма для дневника. Если своя норма не сохранена, показываем оценку по анкете."""
     if p.targets:
         return {"targets": p.targets, "targetsSource": "profile"}
-    guess = estimate(p.answers)
+    guess = plan(p.answers)
     if guess:
         return {"targets": guess, "targetsSource": "estimate"}
     return {"targets": {}, "targetsSource": "none"}

@@ -29,6 +29,7 @@ import {
   closeModal,
   face,
   icon,
+  fmt,
 } from "./ui.js";
 
 export function auth() {
@@ -191,6 +192,14 @@ async function bindPicker(selection) {
   draw();
   await search();
 }
+// Пояснение, как посчитан план: расход и поправка на цель.
+function planNote(a, plan) {
+  const base = `Расход в покое ${fmt(plan.bmr, 0)} ккал, с активностью ${fmt(plan.tdee, 0)} ккал в день.`;
+  if (a.goal === "lose")
+    return `${base} Для снижения веса план на 15% меньше (но не ниже расхода в покое и не ниже 1200 ккал). Это общий ориентир, а не назначение специалиста.`;
+  if (a.goal === "gain") return `${base} Для набора веса план на 10% больше. Это общий ориентир, а не назначение специалиста.`;
+  return `${base} Для здорового питания план равен расходу.`;
+}
 export async function onboarding() {
   let p = await api("/api/profile"),
     step = p.step;
@@ -251,7 +260,7 @@ export async function onboarding() {
         content = `<div class="form-grid">${allergens.map((v, i) => check("all" + i, v, a.allergens?.includes(v))).join("")}</div>${check("noAllergy", "Нет известных аллергий", a.allergens?.length === 0)}${field("other", "Другие аллергены через запятую", (a.allergens || []).filter((x) => !allergens.includes(x)).join(", "))}${diet}`;
         break;
       case 8:
-        content = `<p><b>${e(a.name)}</b> · ${e(goalLabels[a.goal])}</p><p>Любимые продукты: ${e(a.likes?.join(", ") || "не указаны")}<br>Ограничения: ${e(a.allergens?.join(", ") || "не указаны")} · ${e(a.diet)}</p>${p.estimate.kcal ? metrics(p.estimate) : '<p class="warn">Для указанных параметров нет общей оценки. Можно оставить цели пустыми или ввести ориентиры, согласованные со специалистом.</p>'}${p.estimate.kcal ? `<p class="hint">Расход в покое ${p.estimate.bmr} ккал. Ориентир поддержания — ${p.estimate.kcal} ккал/сут. Изменение веса требует индивидуальной цели.</p>` : ""}${a.goal !== "healthy" && p.estimate.kcal ? check("useMaintenance", "Использовать оценку поддержания как временный ориентир", true) : ""}${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.estimate)}</div>`;
+        content = `<p><b>${e(a.name)}</b> · ${e(goalLabels[a.goal])}</p><p>Любимые продукты: ${e(a.likes?.join(", ") || "не указаны")}<br>Ограничения: ${e(a.allergens?.join(", ") || "не указаны")} · ${e(a.diet)}</p>${p.plan.kcal ? metrics(p.plan) : '<p class="warn">Для указанных параметров нет общей оценки. Можно оставить цели пустыми или ввести ориентиры, согласованные со специалистом.</p>'}${p.plan.kcal ? `<p class="hint">${e(planNote(a, p.plan))}</p>` : ""}${a.goal !== "healthy" && p.plan.kcal ? check("useMaintenance", "Использовать этот план", true) : ""}${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.plan)}</div>`;
     }
     root.innerHTML = `<section class="card stack"><div class="between"><span class="tag">Персональная анкета</span><small>Шаг ${step} из 8</small></div><progress aria-label="Заполнение анкеты" aria-valuetext="Шаг ${step} из 8" value="${step}" max="8"></progress>${head(stepTitles[step - 1], hints[step - 1])}<form class="stack">${content}${errors}<div class="between">${step > 1 ? btn("back", "Назад", "outline") : btn("leave", "Выйти", "ghost")}${submit(step === 8 ? "Перейти к дневнику питания" : "Продолжить")}</div></form></section>`;
     if (step === 1)
@@ -370,11 +379,11 @@ export async function personal() {
     "После изменения параметров",
     [
       ["keep", "Сохранить прежние цели"],
-      ["estimate", "Пересчитать ориентиры поддержания"],
+      ["estimate", "Пересчитать план по анкете и цели"],
       ["manual", "Задать цели вручную"],
     ],
     "keep",
-  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Мои ориентиры</h2>${metrics(p.targets)}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section></div></div>`;
+  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack" id="my-plan"><h2>Мой план на день</h2>${p.targets?.kcal ? metrics(p.targets) : '<p class="warn">План не задан, поэтому дневник показывает только оценку по анкете.</p>'}${p.plan.kcal ? `<p class="hint">По анкете сейчас (цель: ${e(goalLabels[a.goal] || "")}) выходит ${fmt(p.plan.kcal, 0)} ккал. ${e(planNote(a, p.plan))}</p>` : '<p class="hint">Для указанных параметров нет общей оценки, план можно задать вручную.</p>'}${p.plan.kcal ? btn("recalc-plan", "Пересчитать план", "primary small") : ""}<small class="muted">Поменяли цель, вес или активность? Измените анкету слева, нажмите «Пересчитать план», и план обновится.</small>${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section></div></div>`;
   const liked = new Set(a.likes || []);
   await bindPicker(liked);
   $("#choose-avatar").onclick = () => $("#avatar-file").click();
@@ -399,8 +408,32 @@ export async function personal() {
     } catch (ex) { toast(ex.message); }
     finally { button.disabled = false; ev.target.value = ""; }
   };
-  $("[name=targetMode]").onchange = (ev) =>
+  const mode = $("[name=targetMode]");
+  mode.onchange = (ev) =>
     ($("#own-targets").hidden = ev.target.value !== "manual");
+  // Если поменяли то, от чего зависит план, сразу предлагаем пересчитать его при сохранении.
+  ["goal", "weight", "height", "age", "sex", "activity"].forEach((n) => {
+    $$("[name=" + n + "]", root).forEach((el) =>
+      el.addEventListener("change", () => {
+        if (mode.value === "keep") {
+          mode.value = "estimate";
+          toast("План пересчитается по новым данным, когда вы сохраните профиль");
+        }
+      }),
+    );
+  });
+  const recalc = $("#recalc-plan");
+  if (recalc)
+    recalc.onclick = () =>
+      confirmAction(
+        "Пересчитать план?",
+        "План на день посчитается заново по анкете слева, с учётом цели. Если вы меняли анкету, изменения тоже сохранятся. Прежние цели заменятся.",
+        async () => {
+          mode.value = "estimate";
+          $("#own-targets").hidden = true;
+          $("form", root).requestSubmit();
+        },
+      );
   formSubmit($("form", root), async (d) => {
     await api("/api/profile", {
       ...a,
@@ -412,6 +445,6 @@ export async function personal() {
       targets: goalValues(d),
     });
     await personal();
-    toast("Профиль сохранён");
+    toast(d.targetMode === "estimate" ? "План пересчитан" : "Профиль сохранён");
   });
 }
